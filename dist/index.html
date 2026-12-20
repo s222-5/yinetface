@@ -1,0 +1,104 @@
+<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Çizgi • Tasarım stüdyosu</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#222237;font:16px system-ui;background:#f4f4fa;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}header,footer,section{display:flex;align-items:center;gap:8px}header{background:white;padding:10px 3%;border-bottom:1px solid #ddddea}b{font-size:23px;letter-spacing:-1px}svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}header>svg{background:#6547ed;color:white;padding:6px;width:36px;height:36px;border-radius:12px}button,input,select{font:600 14px system-ui;color:inherit;background:white;border:1px solid #e6e5ef;border-radius:12px;padding:0 13px;height:42px;min-width:0}button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px}button:hover{background:#eeebff}button:disabled{opacity:.35}button.on{background:#684bee;color:white;border-color:transparent}.sp{flex:1}main{flex:1;min-height:0;display:flex;justify-content:center;align-items:center;position:relative;background:radial-gradient(#d6d6e7 .95px,transparent 1px) 0 0/17px 17px}canvas{background:white;border-radius:19px;touch-action:none;box-shadow:0 12px 40px #24214b17,0 0 0 1px #deddea;cursor:crosshair}footer,aside,dialog{padding:7px;background:white;border-radius:18px;box-shadow:0 5px 22px #24214b12;border:1px solid #e5e4ef}footer{margin:0 auto 12px;gap:4px}footer button{border:none}aside{position:absolute;width:208px;padding:16px;left:4%;max-height:90%;overflow:auto}aside:last-child{left:auto;right:4%}h3{margin:0 0 12px;font-size:15px}p{font-size:14px;color:#65647b;line-height:1.5}article button{width:100%;border:none;justify-content:start;gap:14px;font-weight:500}article svg{color:#6748e8;width:28px}dialog{width:min(350px,94vw);padding:20px;max-height:90dvh;color:inherit}dialog::backdrop{background:#17163252}dialog input,select{width:100%;margin:5px 0 12px;font-size:16px}dialog label{font-size:14px}#msg{font-size:14px;color:#514097;text-align:center;padding:6px;background:#f4f4fa}#types{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}#types button{flex:auto}#colors button{width:32px;height:32px;margin:3px;border-radius:50%}#colors .chosen{outline:2px solid #242238;outline-offset:1px}#layers button{overflow:hidden;white-space:nowrap}small{color:#79768b}body.view aside,body.view footer,body.view header button:not(#eye){display:none}
+@media(max-width:930px){aside{display:none}}@media(max-width:580px){header{gap:4px;padding:6px}header button{padding:0 9px}header span,footer span{display:none}footer{margin-bottom:5px;padding:4px}footer button{padding:0 11px}b{font-size:20px}header>svg{width:30px;height:30px}#msg{font-size:13px}}
+</style>
+<header><svg viewBox="0 0 24 24"><path d="M2 16Q14 -3 12 6T10 18Q20 4 19 13T23 15"/></svg><b>Çizgi</b><div class=sp></div><button id=help title="Çizim rehberi">?</button><button id=clearAll>Yeni</button><button id=eye title="Önizle"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx=12 cy=12 r=3/></svg><span>Önizle</span></button><button class=on id=png><svg viewBox="0 0 24 24"><path d="M12 3V15M7 10l5 5 5-5M4 16v5h16v-5"/></svg>PNG</button></header>
+<main id=stage><aside><h3>Çizim rehberi</h3><p>Şekli çiz veya eklemek için dokun.</p><article id=guide></article></aside>
+<canvas id=c width=1080 height=1800></canvas>
+<aside><h3>Katmanlar</h3><article id=layers></article><p>Düzenlemek için bir katman seç.</p></aside></main>
+<div id=msg>Boş alana çiz veya düzenlemek için dokun.</div>
+<footer><button id=draw class=on><svg viewBox="0 0 24 24"><path d="M3 21l1-5L17 3q4-1 4 4L8 20zM14 6l4 4"/></svg>Çiz</button><button id=move><svg viewBox="0 0 24 24"><path d="M4 3l16 8-7 2-3 7Z"/></svg>Taşı</button><button id=add title="Bileşen ekle"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg><span>Ekle</span></button><button id=undo title="Geri al"><svg viewBox="0 0 24 24"><path d="M9 4L3 10l6 6M4 10h10q7 0 6 10"/></svg></button><button id=redo title="Yinele"><svg viewBox="0 0 24 24"><path d="M15 4l6 6-6 6M20 10H10q-7 0-6 10"/></svg></button></footer>
+<dialog id=d></dialog>
+<script>
+const $=id=>document.getElementById(id),ctx=$('c').getContext('2d'),names=['Buton','Avatar','Kart','Görsel','Ayırıcı','Menü','Onay','Gösterge','Metin','Profil'],paths=['M2 6L22 5V18L2 19Z','M12 3a9 9 0 1 1-1 0','M2 3H22V21H2Z','M2 4H22V20H2ZM2 4L22 20M22 4L2 20','M2 12L22 11','M3 6H21M3 12H21M3 18H21','M5 5H19V19H5Z','M5 10a2 2 0 1 1-.1 0M12 10a2 2 0 1 1-.1 0M19 10a2 2 0 1 1-.1 0','M4 5H20M12 5V20M8 20H16','M2 4H22V20H2ZM7 10a2 2 0 1 1-.1 0M12 10h6M12 14h5'],palette=['#6748eb','#222039','#007e76','#cf3566','#b55416','#3767cb','#8c88a3'];
+function item(t,x,y,w,h,s='',f=0,k=0){return {t,x,y,w,h,s,f,k}}
+function sample(){return [item(5,24,23,23,21,'',0,1),item(8,64,19,190,30,'Keşif',19,1),item(1,301,16,36,36),item(3,22,78,316,216),item(7,155,303,50,16),item(8,24,333,312,42,'Zirveye doğru',30,1),item(8,24,377,312,27,'Kaçkar Dağları   ·   2.400 m',16,6),item(0,22,522,316,54,'Rotayı keşfet',17)]}
+let a=sample(),past=[],future=[],sel=-1,drag=false,view=false,stroke=null,prev,initial,choice=[],hint='Boş alana çiz veya düzenlemek için dokun.',local=true
+try{a=JSON.parse(localStorage.cizgi||'null')||a}catch{local=false}
+const copy=()=>JSON.stringify(a),say=t=>$('msg').textContent=t,clamp=(v,l,h)=>Math.max(l,Math.min(v,h))
+function commit(before){if(before!==copy()){past.push(before);if(past.length>80)past.shift();future=[]}refresh()}
+function refresh(){try{localStorage.cizgi=copy()}catch{local=false}if(!local)say('Yerel kayıt kapalı. PNG ile kaydet.');$('undo').disabled=!past.length;$('redo').disabled=!future.length
+$('layers').replaceChildren(...a.map((o,i)=>btn(o.t,()=>edit(i),o.s||names[o.t])).reverse());render()}
+function render(clean=false){
+let g=ctx;g.setTransform(3,0,0,3,0,0);g.fillStyle='white';g.fillRect(0,0,360,600)
+function box(x,y,w,h,r,col){g.beginPath();g.roundRect(x,y,w,h,r);g.fillStyle=col;g.fill()}
+function dot(x,y,r,col){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=col;g.fill()}
+function avatar(x,y,r,col){dot(x,y,r,col+'24');dot(x,y-r*.22,r*.3,col);box(x-r*.55,y+r*.16,r*1.1,r*.48,r*.24,col)}
+function label(s,x,y,w,f,col,center=false){g.fillStyle=col;g.font=(f>=18?'bold ':'500 ')+f+'px system-ui';g.textBaseline='middle';g.textAlign=center?'center':'left';g.fillText(s,x,y,w)}
+a.forEach(({t,x,y,w,h,s,f,k},i)=>{
+let col=palette[k],X=x+w/2,Y=y+h/2,r=Math.min(w,h)/2
+g.save();g.beginPath();g.rect(x,y,w,h);g.clip()
+if(t===0){box(x,y,w,h,14,col);label(s||'Buton',X,Y,w*.87,f||16,'white',true)}
+if(t===1)avatar(X,Y,r,col)
+if(t===2)box(x,y,w,h,16,col+'16')
+if(t===3){g.translate(x,y);g.scale(w/320,h/220);let grad=g.createLinearGradient(0,0,0,190);grad.addColorStop(0,col);grad.addColorStop(.78,'#ffbc9f');box(0,0,320,220,20,grad);g.clip();dot(226,77,37,'#ffedb3')
+for(let [p,c] of [['M0 132L48 85L88 124L143 62L220 143L269 100L320 127V220H0Z',col],['M92 120L143 62L183 105L146 86L141 102L130 92Z','#fce1dd'],['M0 101L92 159L171 144L253 166L320 106V220H0Z','#302859'],['M0 178Q121 147 208 181T320 160V220H0Z','#161933'],['M165 168Q271 177 195 191T213 220H118Q85 205 173 189T165 168','#e4beef']]){g.fillStyle=c;g.fill(new Path2D(p))}
+for(let j=0;j<36;j++){let u=j%2?j*3:320-j*2,v=175+Math.sin(j)*6;g.fillStyle='#171933';g.fill(new Path2D('M'+u+' '+v+'l7 -'+(10+j%7*4)+' 7 '+(10+j%7*4)+'Z'))}}
+if(t===4)box(x,Y-1,w,2,1,col)
+if(t===5)for(let j=-1;j<2;j++)box(x,Y+j*h*.34-1,w,2.5,1,col)
+if(t===6){box(x,y,w,h,5,col);label('✓',X,Y,w*.8,r*1.4,'white',true)}
+if(t===7)for(let j=-1;j<2;j++)dot(X+j*w*.3,Y,Math.min(4,h/2,w/9),col+(j?'44':'ff'))
+if(t===8)label(s||'Metin',x,Y,w,f||18,col)
+if(t===9){box(x,y,w,h,14,col+'14');avatar(x+h*.48,Y,h*.32,col);label(s||'Ad Soyad',x+h*.94,Y-h*.11,w-h,f||16,col);label('Profili görüntüle',x+h*.94,Y+h*.16,w-h,12,'#545469')}
+g.restore()
+if(i===sel&&!view&&!clean){g.strokeStyle='#7450fe';g.setLineDash([4,3]);g.lineWidth=1.4;g.strokeRect(x-2,y-2,w+4,h+4);g.setLineDash([]);if(drag)dot(x+w,y+h,6,'#6748eb')}
+})
+if(stroke&&!drag&&!clean){g.beginPath();for(let p of stroke)g.lineTo(...p);g.strokeStyle='#704cf4';g.lineWidth=3;g.stroke()}}
+const c=$('c'),d=$('d')
+function fit(){let z=Math.min(($('stage').clientHeight-24)/600,(innerWidth-24)/360,1.23);c.style.width=360*z+'px';c.style.height=600*z+'px'}
+new ResizeObserver(fit).observe($('stage'))
+function btn(t,fn,s=names[t]){let b=document.createElement('button');b.innerHTML='<svg viewBox="0 0 24 24"><path d="'+paths[t]+'"/></svg>';b.append(s);b.onclick=fn;return b}
+function insert(t){d.close();let old=copy(),[w,h]=[[220,50],[54,54],[292,144],[294,168],[276,14],[30,28],[28,28],[54,18],[200,34],[300,78]][t],y=24
+while(y+h<590&&a.some(o=>o.y<y+h&&o.y+o.h>y))y+=12
+a.push(item(t,180-w/2,y+h>590?300-h/2:y,w,h));sel=a.length-1;mode(true);commit(old)}
+function menu(guide){d.innerHTML='<h3>'+(guide?'Çizim rehberi':'Bileşen ekle')+'</h3><p>'+(guide?'Dikdörtgen, daire veya çizgi çiz. Bir kartın içine X çizerek görsele dönüştür. Daire ve iki yatay çizgiyle profil oluştur. Metni + menüsünden ekle.':'Bir bileşen seç, ardından sürükleyerek yerleştir.')+'</p><div id=types></div><button id=close>Kapat</button>';names.forEach((_,t)=>$('types').append(btn(t,()=>insert(t))));$('close').onclick=()=>d.close();d.showModal()}
+names.forEach((_,t)=>$('guide').append(btn(t,()=>insert(t))))
+$('help').onclick=()=>menu(true);$('add').onclick=()=>menu(false)
+function mode(m){drag=m;$('move').classList.toggle('on',m);$('draw').classList.toggle('on',!m);say(m?'Sürükle · Köşeden boyutlandır · Dokunarak düzenle':hint);render()}
+$('draw').onclick=()=>mode(false);$('move').onclick=()=>mode(true)
+function edit(i){sel=i;render();let o=a[i]
+d.innerHTML='<h3>Bileşeni düzenle</h3><select id=kind>'+names.map((s,j)=>'<option value="'+j+'">'+s+'</option>').join('')+'</select><section id=words><input id=txt maxlength=80 placeholder="Metin"><input aria-label="Yazı boyutu" type=number id=size min=8 max=72 style="width:74px"></section><div id=colors></div><p>Boyut · px</p><section><input aria-label="Genişlik" type=number id=width min=12 max=360><input aria-label="Yükseklik" type=number id=height min=8 max=600></section><section><button id=remove style="color:#b31d45">Sil</button><div class=sp></div><button id=no>İptal</button><button id=yes class=on>Uygula</button></section>'
+let k=o.k;$('kind').value=o.t;$('txt').value=o.s;$('size').value=o.f||16;$('width').value=Math.round(o.w);$('height').value=Math.round(o.h)
+let update=()=>{$('words').style.display=[0,8,9].includes(+$('kind').value)?'flex':'none'};$('kind').onchange=update;update()
+palette.forEach((color,j)=>{let b=document.createElement('button');b.style.background=color;b.title=color;b.classList.toggle('chosen',j===k);b.onclick=()=>{k=j;for(let el of $('colors').children)el.classList.toggle('chosen',el===b)};$('colors').append(b)})
+$('no').onclick=()=>d.close();$('remove').onclick=()=>{let old=copy();a.splice(i,1);sel=-1;d.close();commit(old)}
+$('yes').onclick=()=>{let old=copy();Object.assign(o,{t:+$('kind').value,k,s:$('txt').value,f:clamp(+$('size').value,8,72),w:clamp(+$('width').value,12,360),h:clamp(+$('height').value,8,600)});bound(o);d.close();commit(old)};d.showModal()}
+function bound(o){o.x=clamp(o.x,0,360-o.w);o.y=clamp(o.y,0,600-o.h)}
+function historyStep(from,to){if(!from.length)return;to.push(copy());a=JSON.parse(from.pop());sel=-1;refresh();say(hint)}
+$('undo').onclick=()=>historyStep(past,future);$('redo').onclick=()=>historyStep(future,past)
+$('clearAll').onclick=()=>{let old=copy();a=[];sel=-1;mode(false);commit(old);say('Bir şekil çiz. Önceki ekran için geri al.')}
+$('eye').onclick=()=>{view=!view;document.body.classList.toggle('view',view);$('eye').classList.toggle('on',view);say(view?'Düzenlemeye dönmek için göze dokun.':hint);render()}
+$('png').onclick=()=>{render(true);let link=document.createElement('a');link.href=c.toDataURL();link.download='cizgi.png';link.click();render()}
+function inside(o,x,y,m=0){return x>=o.x-m&&x<=o.x+o.w+m&&y>=o.y-m&&y<=o.y+o.h+m}
+function snap(o){for(let axis of ['x','y']){let dim=axis==='x'?'w':'h',p=o[axis],max=axis==='x'?360:600
+let targets=[(max-o[dim])/2,...a.filter(b=>b!==o).flatMap(b=>[b[axis],b[axis]+b[dim]-o[dim]])]
+o[axis]=targets.find(t=>Math.abs(t-p)<5)??p}bound(o)}
+let slash=null
+function recognize(pts){
+let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,X=x+w/2,Y=y+h/2,now=Date.now(),ratio=w/h
+let card=a.findLast(b=>b.t===2&&inside(b,X,Y)),dx=xs.at(-1)-xs[0],dy=ys.at(-1)-ys[0]
+if(card&&Math.abs(dx)>w*.75&&Math.abs(dy)>h*.75&&Math.min(w,h)>14){
+if(slash?.card===card&&slash.sign*dx*dy<0){card.t=3;sel=a.indexOf(card);slash=null;say('Görsel · Türü değiştirmek için dokun.');return}
+slash={card,sign:dx*dy};say('Görsel için çapraz çizgiyi tamamla.');return}
+slash=null
+let edges=pts.filter(([u,v])=>Math.abs(u-X)>w*.395||Math.abs(v-Y)>h*.395).length/pts.length
+let round=ratio>.58&&ratio<1.65&&edges<.94&&![[x,y],[x+w,y],[x,y+h],[x+w,y+h]].every(([u,v])=>pts.some(([j,l])=>Math.hypot((u-j)/w,(v-l)/h)<.115))
+let t=h<7||ratio>5&&Math.abs(dx)>.74*w?4:round?1:Math.max(w,h)<42?6:ratio>2.35&&h<67?0:2
+let o=item(t,x,y,Math.max(w,14),Math.max(h,12));o.time=now;snap(o);a.push(o)
+let group=a.slice(-3)
+if(card){let kids=a.filter(b=>b!==card&&inside(card,b.x+b.w/2,b.y+b.h/2)&&b.time),lines=kids.filter(b=>b.t===4),face=kids.find(b=>b.t===1)
+if(face&&lines.length===2&&card.w>card.h*1.45&&lines.every(l=>l.x>face.x)){a=a.filter(b=>b!==face&&!lines.includes(b));card.t=9;o=card}}
+if(o!==card&&group.length===3&&[1,4].includes(t)&&group.every(b=>b.t===t&&now-b.time<6000&&(t===4?Math.abs(b.x-x)<18&&Math.abs(b.y-y)<80:Math.abs(b.y-y)<14&&b.w<35&&Math.abs(b.x-x)<105))){
+let L=Math.min(...group.map(b=>b.x)),T=Math.min(...group.map(b=>b.y));o=item(t===4?5:7,L,T,Math.max(...group.map(b=>b.x+b.w))-L,Math.max(...group.map(b=>b.y+b.h))-T);a.splice(-3,3,o)}
+sel=a.indexOf(o);say(names[o.t]+' · Türü değiştirmek için dokun.')}
+function point(e){let r=c.getBoundingClientRect();return [clamp((e.clientX-r.left)*360/r.width,0,360),clamp((e.clientY-r.top)*600/r.height,0,600)]}
+let resizing,id,hit
+c.onpointerdown=e=>{if(view||stroke)return;id=e.pointerId;c.setPointerCapture(id);let p=point(e);stroke=[p];prev=copy();hit=a.findLastIndex(b=>inside(b,...p,3));let o=a[sel];resizing=drag&&o&&Math.hypot(o.x+o.w-p[0],o.y+o.h-p[1])<16;if(!resizing)sel=hit;initial={...a[sel]};render()}
+c.onpointermove=e=>{if(!stroke||e.pointerId!==id)return;let p=point(e);stroke.push(p);if(drag&&sel>=0){let o=a[sel],dx=p[0]-stroke[0][0],dy=p[1]-stroke[0][1];if(resizing){o.w=clamp(initial.w+dx,12,360-o.x);o.h=clamp(initial.h+dy,8,600-o.y)}else{o.x=initial.x+dx;o.y=initial.y+dy;snap(o)}}render()}
+c.onpointerup=e=>{if(!stroke||e.pointerId!==id)return;let pts=stroke;stroke=null
+if(pts.every(p=>Math.hypot(p[0]-pts[0][0],p[1]-pts[0][1])<6)){a=JSON.parse(prev);if(sel>=0)edit(sel);else render();return}
+if(!drag)recognize(pts);commit(prev)}
+c.onpointercancel=()=>{if(stroke){stroke=null;a=JSON.parse(prev);render()}}
+refresh()
+</script></html>
