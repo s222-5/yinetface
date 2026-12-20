@@ -89,7 +89,20 @@ function mount(snapshot) {
     [tr("Gezinme ve içerik"), [10, 5, 12, 9, 7, 4]],
     [tr("Şekiller"), [13, 14, 15, 17, 16]],
   ];
-  let freeMode = false;
+  let freeMode = false,
+    suggestMode = false;
+  const drawLabel = () =>
+    freeMode
+      ? tr("Serbest")
+      : suggestMode
+        ? english
+          ? "Suggest"
+          : "Öner"
+        : tr("Çiz");
+  try {
+    freeMode = localStorage.yinInk === "raw";
+    suggestMode = localStorage.yinInk === "suggest";
+  } catch {}
   let draft = null,
     continuation = null;
 
@@ -115,7 +128,7 @@ function mount(snapshot) {
       item(0, 22, 522, 316, 54, tr("Rotayı keşfet"), 17),
     ];
   }
-  const sprites = new WeakMap();
+  let sprites = new WeakMap();
   let workshop = null;
   names.push(tr("Özel bileşen"));
   paths.push("M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z");
@@ -150,7 +163,8 @@ function mount(snapshot) {
   ];
   const foldName = (name) =>
     name.normalize("NFC").replace(/[İıI]/g, "i").toLowerCase();
-  const layerName = (o) => (o.t === 24 ? ops[o.op] : o.s || names[o.t]);
+  const layerName = (o) =>
+    o.layerName || (o.t === 24 ? ops[o.op] : o.s || names[o.t]);
   let a = sample(),
     past = [],
     future = [],
@@ -219,12 +233,24 @@ function mount(snapshot) {
   function commit(before) {
     if (before !== copy()) {
       past.push(before);
-      if (past.length > 80) past.shift();
+      while (
+        past.length > 1 &&
+        (past.length > 80 ||
+          past.reduce((n, data) => n + data.length, 0) > 8000000)
+      )
+        past.shift();
       future = [];
     }
     refresh();
   }
   function refresh() {
+    if (pictures.size) {
+      const inUse = new Set(
+        a.flatMap((o) => o.parts || [o]).map((o) => o.photo),
+      );
+      for (const url of pictures.keys())
+        if (!inUse.has(url)) pictures.delete(url);
+    }
     try {
       if (workshop) saveDraft();
       else localStorage.studio2 = copy();
@@ -246,7 +272,15 @@ function mount(snapshot) {
       : tr("Kaydedilemedi");
     $("savedState").classList.toggle("error", !local);
     $("layers").replaceChildren(
-      ...a.map((o, i) => btn(o.t, () => edit(i), layerName(o))).reverse(),
+      ...a
+        .map((o, i) =>
+          btn(
+            o.t,
+            () => (o.locked || o.hidden ? layerSheet() : edit(i)),
+            (o.hidden ? "◌ " : o.locked ? "▣ " : "") + layerName(o),
+          ),
+        )
+        .reverse(),
     );
     if (!a.length) {
       const empty = document.createElement("p");
@@ -263,6 +297,7 @@ function mount(snapshot) {
   const sampleCanvas = document.createElement("canvas");
   sampleCanvas.width = 1080;
   sampleCanvas.height = 1800;
+  let fitHeight = 0;
   const paintSample = sampleCanvas.getContext("2d");
   function normalizeHex(value) {
     const match = value.trim().match(/^#?([a-f0-9]{3}|[a-f0-9]{6})$/i);
@@ -280,11 +315,28 @@ function mount(snapshot) {
       .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#10101b" : "#ffffff";
   }
+  const pictures = new Map();
+  function picture(url) {
+    if (!pictures.has(url)) {
+      const image = new Image();
+      pictures.set(url, image);
+      image.onload = () => {
+        sprites = new WeakMap();
+        render();
+        if (d.open && $("photoZoom")) $("photoZoom").oninput();
+      };
+      image.src = url;
+    }
+    return pictures.get(url);
+  }
   function render(clean = false, g = ctx, items = a, transparent = false) {
     g.setTransform(3, 0, 0, 3, 0, 0);
     if (transparent) g.clearRect(0, 0, 360, 600);
     else {
-      g.fillStyle = "white";
+      g.fillStyle =
+        screens.find((p) => p.items === items)?.background ||
+        screenNow().background ||
+        "#ffffff";
       g.fillRect(0, 0, 360, 600);
     }
     function box(x, y, w, h, r, col) {
@@ -312,6 +364,7 @@ function mount(snapshot) {
       g.fillText(s, x, y, w);
     }
     items.forEach(({ t, x, y, w, h, s, f, k }, i) => {
+      if (items[i].hidden) return;
       let style = items[i].style ?? theme,
         col =
           items[i].color || (style === 1 && k === 0 ? "#006ae6" : palette[k]),
@@ -323,7 +376,7 @@ function mount(snapshot) {
       let sprite = t === 19 ? groupSprite(items[i]) : null;
       const output = g,
         alpha = 1 - (items[i].transparency ?? 0) / 100;
-      if (alpha < 1) {
+      if (alpha < 1 || items[i].shadow) {
         g = paintContext;
         g.setTransform(3, 0, 0, 3, 0, 0);
         g.clearRect(x - 1, y - 1, w + 2, h + 2);
@@ -332,6 +385,37 @@ function mount(snapshot) {
       g.beginPath();
       g.rect(x, y, w, h);
       g.clip();
+      const layer = items[i];
+      let paint = col;
+      if (layer.blend) {
+        paint = g.createLinearGradient(
+          x,
+          y,
+          x + (layer.blend.includes("x") ? w : 0),
+          y + (layer.blend.includes("y") ? h : 0),
+        );
+        paint.addColorStop(0, col);
+        paint.addColorStop(1, layer.endColor || "#19baaa");
+      }
+      const hasPhoto = (t === 1 || t === 3) && layer.photo;
+      if (hasPhoto) {
+        const img = picture(layer.photo);
+        g.beginPath();
+        if (t === 1) g.arc(X, Y, r, 0, Math.PI * 2);
+        else g.roundRect(x, y, w, h, corner);
+        g.clip();
+        if (img.naturalWidth) {
+          const z =
+            Math.max(w / img.width, h / img.height) * (layer.photoZoom || 1);
+          g.drawImage(
+            img,
+            x + ((w - img.width * z) * (layer.photoX ?? 50)) / 100,
+            y + ((h - img.height * z) * (layer.photoY ?? 50)) / 100,
+            img.width * z,
+            img.height * z,
+          );
+        }
+      }
       if (sprite)
         g.drawImage(
           sprite,
@@ -362,7 +446,7 @@ function mount(snapshot) {
           width = Math.min(b.weight || 2.5, r),
           rx = (w - width) / 2,
           ry = (h - width) / 2;
-        g.strokeStyle = col;
+        g.strokeStyle = paint;
         g.lineWidth = width;
         g.lineCap = "round";
         g.lineJoin = "round";
@@ -423,13 +507,13 @@ function mount(snapshot) {
           );
         if (b.chord) g.closePath();
         if (b.fill) {
-          g.fillStyle = col;
+          g.fillStyle = paint;
           g.fill();
         }
         g.stroke();
       }
       if (t === 0) {
-        box(x, y, w, h, corner, col);
+        box(x, y, w, h, corner, paint);
         label(
           s || tr("Buton"),
           X,
@@ -440,9 +524,17 @@ function mount(snapshot) {
           true,
         );
       }
-      if (t === 1) avatar(X, Y, r, col);
-      if (t === 2) box(x, y, w, h, corner, items[i].solid ? col : col + "16");
-      if (t === 3) {
+      if (t === 1 && !hasPhoto) avatar(X, Y, r, col);
+      if (t === 2)
+        box(
+          x,
+          y,
+          w,
+          h,
+          corner,
+          layer.blend || layer.solid ? paint : col + "16",
+        );
+      if (t === 3 && !hasPhoto) {
         g.translate(x, y);
         g.scale(w / 320, h / 220);
         let grad = g.createLinearGradient(0, 0, 0, 190);
@@ -501,7 +593,52 @@ function mount(snapshot) {
             Math.min(4, h / 2, w / 9),
             col + (j ? "44" : "ff"),
           );
-      if (t === 8) label(s || tr("Metin"), x, Y, w, f || 18, col);
+      if (t === 8) {
+        const text = items[i],
+          size = f || 18,
+          align = text.fontAlign || "left";
+        g.font =
+          (text.italic ? "italic " : "") +
+          (text.fontWeight || (size >= 18 ? "700" : "500")) +
+          " " +
+          size +
+          "px " +
+          (text.face || "system-ui");
+        g.textAlign = align;
+        g.textBaseline = "middle";
+        g.fillStyle = paint;
+        const lines = [];
+        for (const paragraph of (s || tr("Metin")).split("\n")) {
+          let row = "";
+          for (const word of paragraph.split(/(\s+)/)) {
+            if (row && g.measureText(row + word).width > w) {
+              lines.push(row.trimEnd());
+              row = "";
+            }
+            if (!row && !word.trim()) continue;
+            for (const ch of word) {
+              if (row && g.measureText(row + ch).width > w) {
+                lines.push(row);
+                row = "";
+              }
+              row += ch;
+            }
+          }
+          lines.push(row);
+        }
+        const leading = size * 1.25,
+          first =
+            y + Math.max(size / 2, (h - leading * (lines.length - 1)) / 2);
+        if (g === paintSample)
+          fitHeight = Math.ceil(leading * lines.length + 2);
+        lines.forEach((v, j) =>
+          g.fillText(
+            v,
+            align === "center" ? X : align === "right" ? x + w : x,
+            first + j * leading,
+          ),
+        );
+      }
       if (t === 9) {
         box(x, y, w, h, corner, col + "14");
         avatar(x + h * 0.48, Y, h * 0.32, col);
@@ -553,7 +690,7 @@ function mount(snapshot) {
         );
       }
       g.restore();
-      if (alpha < 1) {
+      if (alpha < 1 || items[i].shadow) {
         g = output;
         let left = Math.floor(x * 3),
           top = Math.floor(y * 3),
@@ -562,6 +699,11 @@ function mount(snapshot) {
         g.save();
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.globalAlpha = alpha;
+        if (items[i].shadow) {
+          g.shadowColor = "rgba(13,31,42,.33)";
+          g.shadowBlur = items[i].shadow * 3;
+          g.shadowOffsetY = items[i].shadow * 1.4;
+        }
         g.drawImage(
           paintLayer,
           left,
@@ -588,6 +730,15 @@ function mount(snapshot) {
         if (drag) dot(x + w, y + h, 6, "#6748eb");
       }
     });
+    if (!view && !clean && screenNow().grid) {
+      const step = screenNow().grid;
+      g.save();
+      g.fillStyle = "rgba(57,137,172,.48)";
+      for (let x = step; x < 360; x += step)
+        for (let y = step; y < 600; y += step)
+          g.fillRect(x - 0.55, y - 0.55, 1.1, 1.1);
+      g.restore();
+    }
     if (draft && !clean) {
       g.save();
       g.strokeStyle = "#6244eb";
@@ -682,13 +833,28 @@ function mount(snapshot) {
       ui(
         "</h3><div class=sp></div><button id=close>Kapat</button></section><p>Şekli çiz veya eklemek için dokun. Bileşene dokunarak türünü değiştir veya kendi kütüphanene kaydet.</p><section><button id=smart>Akıllı çizim</button><button id=raw>Serbest çizim</button></section><p>Serbest mod, açık ve yarım çizimleri olduğu gibi korur.</p><article id=types></article>",
       );
-    for (let key of ["smart", "raw"]) {
-      $(key).classList.toggle("on", freeMode === (key === "raw"));
+    const suggest = document.createElement("button");
+    suggest.textContent = english ? "Suggest" : "Öner";
+    suggest.id = "suggest";
+    $("smart").after(suggest);
+    $("raw").parentElement.nextElementSibling.textContent = english
+      ? "Suggest keeps your strokes until you choose a shape. Freehand turns off suggestions."
+      : "Öner modunda şekli sen seçene kadar çizgin korunur. Serbest modda öneriler kapanır.";
+    for (let key of ["smart", "suggest", "raw"]) {
+      $(key).classList.toggle(
+        "on",
+        key === (freeMode ? "raw" : suggestMode ? "suggest" : "smart"),
+      );
       $(key).onclick = () => {
         freeMode = key === "raw";
+        suggestMode = key === "suggest";
+        try {
+          localStorage.yinInk = key;
+        } catch {}
+        continuation = null;
         d.close();
         mode(false);
-        $("draw").lastChild.textContent = freeMode ? tr("Serbest") : tr("Çiz");
+        $("draw").lastChild.textContent = drawLabel();
         say(freeMode ? tr("Serbest çizim · Şekiller dönüştürülmez.") : hint);
       };
     }
@@ -773,7 +939,7 @@ function mount(snapshot) {
     say(m ? tr("Sürükle · Köşeden boyutlandır · Dokunarak düzenle") : hint);
     render();
   }
-  $("draw").onclick = () => mode(false);
+  $("draw").onclick = () => (drag ? mode(false) : menu(true));
   $("move").onclick = () => mode(true);
   function labelDimensions(w, h) {
     for (const id of [w, h]) {
@@ -783,6 +949,15 @@ function mount(snapshot) {
       input.before(label);
       label.append(input);
     }
+  }
+  function addLayerName(o, after) {
+    const field = document.createElement("input");
+    field.id = "layerName";
+    field.maxLength = 42;
+    field.setAttribute("aria-label", english ? "Layer name" : "Katman adı");
+    field.placeholder = field.getAttribute("aria-label");
+    field.value = o.layerName || "";
+    after.after(field);
   }
   function edit(i) {
     continuation = null;
@@ -799,7 +974,7 @@ function mount(snapshot) {
         )
         .join("") +
       ui(
-        '</select><section id=words><input id=txt maxlength=80 placeholder="Metin"><input aria-label="Yazı boyutu" type=number id=size min=8 max=72 style="width:74px"></section><div id=colors></div><p>Boyut · px</p><section><input aria-label="Genişlik" type=number id=width min=12 max=360><input aria-label="Yükseklik" type=number id=height min=8 max=600></section><section><button id=remove style="color:#b31d45">Sil</button><div class=sp></div><button id=no>İptal</button><button id=yes class=on>Uygula</button></section>',
+        '</select><section id=words><textarea id=txt maxlength=500 placeholder="Metin" rows=2></textarea><input aria-label="Yazı boyutu" type=number id=size min=8 max=72 style="width:74px"></section><div id=colors></div><p>Boyut · px</p><section><input aria-label="Genişlik" type=number id=width min=12 max=360><input aria-label="Yükseklik" type=number id=height min=8 max=600></section><section><button id=remove style="color:#b31d45">Sil</button><div class=sp></div><button id=no>İptal</button><button id=yes class=on>Uygula</button></section>',
       );
     const extra = document.createElement("div");
     extra.innerHTML = ui(
@@ -856,9 +1031,9 @@ function mount(snapshot) {
         "<p id=tip></p><div id=shapeTools><select id=side><option>Üst yarı</option><option>Sağ yarı</option><option>Alt yarı</option><option>Sol yarı</option></select><section><label>Kalınlık<input type=number min=1 max=16 id=weight></label><label>İç dolgu<input type=checkbox id=fill></label><label id=closeLine>Kapat<input type=checkbox id=chord></label></section></div>",
       ),
     );
-    if (workshop) {
-      $("remember").hidden = true;
-      $("target").parentElement.hidden = true;
+    {
+      $("remember").hidden = !!workshop;
+      $("target").parentElement.hidden = !!workshop;
       $("kind").insertAdjacentHTML(
         "afterend",
         ui(
@@ -907,7 +1082,8 @@ function mount(snapshot) {
     $("sides").value = o.sides || (o.t === 22 ? 5 : 6);
     $("leftVal").value = Math.round(o.x);
     $("topVal").value = Math.round(o.y);
-    $("coordinates").hidden = !workshop;
+    $("coordinates").hidden = false;
+    addLayerName(o, $("kind"));
     $("duplicateShape").onclick = () => {
       let before = copy(),
         v = cloneValue(o);
@@ -968,6 +1144,230 @@ function mount(snapshot) {
 
     let k = o.k;
     $("kind").value = o.t;
+    $("words").insertAdjacentHTML(
+      "afterend",
+      english
+        ? '<section id="typography"><select id="fontWeight" aria-label="Weight"><option value="">Auto</option><option value="400">Regular</option><option value="500">Medium</option><option value="700">Bold</option></select><select id="fontAlign" aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select><button id="italic">Italic</button></section>'
+        : '<section id="typography"><select id="fontWeight" aria-label="Kalınlık"><option value="">Otomatik</option><option value="400">Normal</option><option value="500">Orta</option><option value="700">Kalın</option></select><select id="fontAlign" aria-label="Hizalama"><option value="left">Sol</option><option value="center">Orta</option><option value="right">Sağ</option></select><button id="italic">İtalik</button></section>',
+    );
+    const fit = document.createElement("button");
+    fit.id = "fitText";
+    fit.type = "button";
+    $("typography").after(fit);
+    fit.onclick = () => {
+      previewPaint();
+      $("height").value = Math.min(600, fitHeight);
+      previewPaint();
+    };
+    $("fontWeight").value = o.fontWeight || "";
+    $("fontAlign").value = o.fontAlign || "left";
+    $("italic").classList.toggle("on", !!o.italic);
+    $("italic").onclick = () => {
+      $("italic").classList.toggle("on");
+      previewPaint();
+    };
+    const L = (tr, en) => (english ? en : tr);
+    let photo = o.photo,
+      strokes = o.traces || (o.trace ? [o.trace] : null);
+    const original = strokes;
+    $("paintPreview").insertAdjacentHTML(
+      "beforebegin",
+      `
+    <div id="photoTools">
+      <input type="file" id="photoFile" accept="image/png,image/jpeg,image/webp" hidden>
+      <section><button id="pickPhoto">${L("Fotoğraf seç", "Choose photo")}</button><button id="clearPhoto">${L("Kaldır", "Remove")}</button></section>
+      <small id="photoNotice" role="status"></small>
+      <div id="crop">
+      <label>${L("Yakınlaştır", "Zoom")}<input type="range" id="photoZoom" min="1" max="4" step=".05"></label>
+      <label>${L("Yatay konum", "Horizontal position")}<input type="range" id="photoX"></label>
+      <label>${L("Dikey konum", "Vertical position")}<input type="range" id="photoY"></label></div>
+    </div>
+    <div id="pointTools"><p>${L("Çizgiyi düzenlemek için noktaları sürükle.", "Drag a point to reshape the stroke.")}</p>
+    <canvas id="nodes" width="600" height="360"></canvas>
+    <button id="resetNodes">${L("Çizgiyi sıfırla", "Reset stroke")}</button></div>
+    <section id="gradientTools"><label>${L("Renk geçişi", "Gradient")}<select id="blend"><option value="">${L("Kapalı", "Off")}</option><option value="x">${L("Yatay", "Horizontal")}</option><option value="y">${L("Dikey", "Vertical")}</option><option value="xy">${L("Çapraz", "Diagonal")}</option></select></label>
+    <label>${L("Bitiş rengi", "End color")}<input type="color" id="endColor"></label></section>
+    <label>${L("Gölge", "Shadow")}<input id="shadow" type="range" min="0" max="24"></label>`,
+    );
+    $("typography").insertAdjacentHTML(
+      "afterend",
+      `<select aria-label="${L("Yazı tipi", "Typeface")}" id="face"><option value="system-ui">${L("Sistem", "System")}</option><option value="serif">Serif</option><option value="monospace">Monospace</option></select>`,
+    );
+    const effects = {
+      photoX: 50,
+      photoY: 50,
+      photoZoom: 1,
+      shadow: 0,
+      blend: "",
+      endColor: "#19baaa",
+      face: "system-ui",
+    };
+    for (const [key, value] of Object.entries(effects)) {
+      $(key).value = o[key] ?? value;
+      $(key).oninput = () => previewPaint();
+    }
+    function effectsStyle() {
+      const type = +$("kind").value,
+        style = {};
+      for (const [key, value] of Object.entries(effects)) {
+        let v = typeof value === "number" ? +$(key).value : $(key).value;
+        style[key] = v === value ? undefined : v;
+      }
+      if (style.blend) style.endColor = $("endColor").value;
+      style.photo = [1, 3].includes(type) ? photo : undefined;
+      if (type === 16 && strokes) style.traces = strokes;
+      return style;
+    }
+    const picker = $("photoFile");
+    $("pickPhoto").onclick = () => picker.click();
+    $("clearPhoto").onclick = () => {
+      photo = undefined;
+      picker.value = "";
+      $("photoNotice").textContent = "";
+      previewPaint();
+    };
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      const notice = $("photoNotice");
+      try {
+        if (
+          file.size > 16000000 ||
+          !["image/png", "image/jpeg", "image/webp"].includes(file.type)
+        )
+          throw Error();
+        notice.textContent = L("Yükleniyor…", "Loading…");
+        const src = await new Promise((ok, fail) => {
+          const reader = new FileReader();
+          reader.onload = () => ok(reader.result);
+          reader.onerror = fail;
+          reader.readAsDataURL(file);
+        });
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        if (picker !== $("photoFile") || !d.open || picker.files[0] !== file)
+          return;
+        const tile = document.createElement("canvas"),
+          ratio = Math.min(1, 900 / Math.max(img.width, img.height));
+        tile.width = Math.max(1, Math.round(img.width * ratio));
+        tile.height = Math.max(1, Math.round(img.height * ratio));
+        const brush = tile.getContext("2d");
+        brush.drawImage(img, 0, 0, tile.width, tile.height);
+        let url =
+          file.type === "image/png"
+            ? tile.toDataURL()
+            : tile.toDataURL("image/jpeg", 0.82);
+        if (url.length > 380000) {
+          brush.globalCompositeOperation = "destination-over";
+          brush.fillStyle = "#fff";
+          brush.fillRect(0, 0, tile.width, tile.height);
+          url = tile.toDataURL("image/jpeg", 0.7);
+        }
+        if (url.length > 480000) throw Error();
+        photo = url;
+        $("photoX").value = $("photoY").value = 50;
+        $("photoZoom").value = 1;
+        notice.textContent = "";
+        previewPaint();
+      } catch {
+        notice.textContent = L(
+          "Daha küçük bir PNG, JPG veya WebP seç.",
+          "Choose a smaller PNG, JPG or WebP.",
+        );
+      }
+    };
+    const padNodes = $("nodes"),
+      nodePen = padNodes.getContext("2d");
+    let handles = [],
+      moving = null;
+    function drawNodes() {
+      if (!strokes) return;
+      handles = [];
+      nodePen.clearRect(0, 0, 600, 360);
+      nodePen.lineWidth = 4;
+      nodePen.strokeStyle = "#087562";
+      for (const line of strokes) {
+        nodePen.beginPath();
+        let last = null;
+        line.forEach(([x, y], j) => {
+          x = 24 + x * 552;
+          y = 24 + y * 312;
+          nodePen[j ? "lineTo" : "moveTo"](x, y);
+          if (
+            !last ||
+            Math.hypot(last.x - x, last.y - y) > 44 ||
+            j === line.length - 1
+          ) {
+            last = { line, j, x, y };
+            handles.push(last);
+          }
+        });
+        nodePen.stroke();
+      }
+      nodePen.fillStyle = "white";
+      for (const { x, y } of handles) {
+        nodePen.beginPath();
+        nodePen.arc(x, y, 10, 0, Math.PI * 2);
+        nodePen.fill();
+        nodePen.stroke();
+      }
+    }
+    const cursor = (e) => {
+      const r = padNodes.getBoundingClientRect();
+      return [
+        ((e.clientX - r.left) * 600) / r.width,
+        ((e.clientY - r.top) * 360) / r.height,
+      ];
+    };
+    padNodes.onpointerdown = (e) => {
+      const [x, y] = cursor(e);
+      let best = 52;
+      for (const v of handles) {
+        const dist = Math.hypot(v.x - x, v.y - y);
+        if (dist < best) {
+          best = dist;
+          moving = { ...v, index: strokes.indexOf(v.line) };
+        }
+      }
+      if (moving) padNodes.setPointerCapture(e.pointerId);
+    };
+    padNodes.onpointermove = (e) => {
+      if (!moving) return;
+      const [x, y] = cursor(e),
+        { line, index, j } = moving;
+      strokes = strokes.slice();
+      strokes[index] = line.map(([u, v], k) => {
+        const weight = Math.max(
+          0,
+          1 - Math.abs(k - j) / Math.max(1, line.length * 0.1),
+        );
+        return [
+          clamp(u + (weight * (x - moving.x)) / 552, 0, 1),
+          clamp(v + (weight * (y - moving.y)) / 312, 0, 1),
+        ];
+      });
+      drawNodes();
+      previewPaint();
+    };
+    padNodes.onlostpointercapture =
+      padNodes.onpointercancel =
+      padNodes.onpointerup =
+        () => (moving = null);
+    $("resetNodes").onclick = () => {
+      strokes = original;
+      drawNodes();
+      previewPaint();
+    };
+
+    function textStyle() {
+      return {
+        ...effectsStyle(),
+        fontWeight: $("fontWeight").value,
+        fontAlign: $("fontAlign").value,
+        italic: $("italic").classList.contains("on"),
+      };
+    }
     $("txt").value = o.s;
     $("size").value = o.f || 16;
     labelDimensions("width", "height");
@@ -975,6 +1375,13 @@ function mount(snapshot) {
     $("height").value = Math.round(o.h);
     let update = () => {
       let type = +$("kind").value;
+      $("typography").hidden = $("face").hidden = type !== 8;
+      $("pointTools").hidden = type !== 16 || !strokes;
+      if (type === 16) drawNodes();
+      $("photoTools").hidden = ![1, 3].includes(type);
+      $("gradientTools").hidden = ![
+        0, 2, 8, 13, 14, 15, 16, 17, 20, 21, 22, 23,
+      ].includes(type);
       $("tip").textContent = tips[type];
       $("shapeTools").hidden = !primitive(type);
       $("vertices").hidden = ![21, 22].includes(type);
@@ -993,8 +1400,17 @@ function mount(snapshot) {
     const defaultPaint = () =>
       k === 0 && $("look").selectedIndex === 1 ? "#006ae6" : palette[k];
     function previewPaint() {
+      $("crop").hidden = $("clearPhoto").hidden = !photo;
+      $("endColor").disabled = !$("blend").value;
       let trial = {
         ...o,
+        ...textStyle(),
+        w: clamp(+$("width").value, 12, 360),
+        h: clamp(+$("height").value, 8, 600),
+        corner:
+          $("radius").value === "" ? null : clamp(+$("radius").value, 0, 180),
+        x: +$("leftVal").value,
+        y: +$("topVal").value,
         t: +$("kind").value,
         style: $("look").selectedIndex,
         k,
@@ -1009,6 +1425,8 @@ function mount(snapshot) {
         s: $("txt").value,
         f: clamp(+$("size").value, 8, 72),
       };
+      if (trial.t === 13) trial.w = trial.h = Math.min(trial.w, trial.h);
+      bound(trial);
       $("cardPaint").hidden = trial.t !== 2;
       render(
         false,
@@ -1017,18 +1435,25 @@ function mount(snapshot) {
       );
       const chip = $("paintPreview").getContext("2d");
       chip.clearRect(0, 0, 510, 132);
-      const z = Math.min(480 / o.w, 112 / o.h, 4);
+      const z = Math.min(480 / trial.w, 112 / trial.h, 4);
       render(true, paintSample, [trial], true);
+      fit.hidden = trial.t !== 8;
+      fit.disabled = fitHeight > 600;
+      fit.textContent = fit.disabled
+        ? english
+          ? "Text exceeds screen height"
+          : "Metin ekranı aşıyor"
+        : (english ? "Fit text" : "Metne sığdır") + " · " + fitHeight + " px";
       chip.drawImage(
         paintSample.canvas,
-        3 * o.x,
-        3 * o.y,
-        3 * o.w,
-        3 * o.h,
-        (510 - z * o.w) / 2,
-        (132 - z * o.h) / 2,
-        z * o.w,
-        z * o.h,
+        3 * trial.x,
+        3 * trial.y,
+        3 * trial.w,
+        3 * trial.h,
+        (510 - z * trial.w) / 2,
+        (132 - z * trial.h) / 2,
+        z * trial.w,
+        z * trial.h,
       );
     }
     function showColor(color, fromText = false) {
@@ -1071,6 +1496,13 @@ function mount(snapshot) {
       "solid",
       "weight",
       "size",
+      "fontWeight",
+      "fontAlign",
+      "width",
+      "height",
+      "radius",
+      "leftVal",
+      "topVal",
       "txt",
     ])
       $(name).addEventListener("input", previewPaint);
@@ -1126,7 +1558,10 @@ function mount(snapshot) {
           return;
         }
       }
+      const previousLayer = { ...o };
       Object.assign(o, {
+        ...textStyle(),
+        layerName: $("layerName").value.trim(),
         sides: clamp(Math.round(+$("sides").value), 3, 20),
         fill: $("fill").checked,
         chord: $("chord").checked,
@@ -1148,7 +1583,7 @@ function mount(snapshot) {
         w: clamp(+$("width").value, 12, 360),
         h: clamp(+$("height").value, 8, 600),
       });
-      if (workshop) {
+      {
         o.x = +$("leftVal").value;
         o.y = +$("topVal").value;
       }
@@ -1163,6 +1598,22 @@ function mount(snapshot) {
         });
         say(name + tr(" · Kütüphaneye eklendi"));
       }
+      if (o.photo && !workshop) {
+        try {
+          localStorage.studio2 = copy();
+        } catch {
+          if (learn) library.shift();
+          for (const key of Object.keys(o)) delete o[key];
+          Object.assign(o, previousLayer);
+          window.alert(
+            L(
+              "Depolama dolu. Daha küçük bir fotoğraf seç.",
+              "Storage full. Choose a smaller image.",
+            ),
+          );
+          return;
+        }
+      }
       d.close();
       commit(old);
     };
@@ -1174,6 +1625,7 @@ function mount(snapshot) {
     o.y = clamp(o.y, 0, 600 - o.h);
   }
   function historyStep(from, to) {
+    dismissChoices();
     if (draft) {
       let [back, forward] =
         from === past ? [draft.lines, draft.redo] : [draft.redo, draft.lines];
@@ -1195,11 +1647,25 @@ function mount(snapshot) {
     d.innerHTML = ui(
       "<h3>PNG kaydet</h3><p>1080 × 1800 px · Bileşenlerin şeffaflık ayarları korunur.</p><div id=exportChoices></div>",
     );
-    function savePng(transparent) {
+    async function savePng(transparent) {
+      const images = a
+        .flatMap((o) => o.parts || [o])
+        .filter((o) => !o.hidden && o.photo);
+      try {
+        await Promise.all(images.map((o) => picture(o.photo).decode()));
+      } catch {
+        window.alert(
+          english ? "Cannot load the photo." : "Fotoğraf yüklenemedi.",
+        );
+        return;
+      }
+      if (!d.open || !$("exportChoices")) return;
       render(true, paintSample, a, transparent);
       let link = document.createElement("a");
       link.href = sampleCanvas.toDataURL();
-      link.download = transparent ? "yinetface-transparent.png" : "yinetface.png";
+      link.download = transparent
+        ? "yinetface-transparent.png"
+        : "yinetface.png";
       if (window.YinetfaceAndroid) {
         window.YinetfaceAndroid.save(link.href, transparent, english);
       } else link.click();
@@ -1211,14 +1677,27 @@ function mount(snapshot) {
       () => savePng(true),
       "on",
     );
-    action($("exportChoices"), tr("Beyaz arka plan"), () => savePng(false));
+    action(
+      $("exportChoices"),
+      screenNow().background
+        ? english
+          ? "Canvas background"
+          : "Tuval arka planı"
+        : tr("Beyaz arka plan"),
+      () => savePng(false),
+    );
     action($("exportChoices"), tr("İptal"), () => d.close());
     d.showModal();
     d.scrollTop = 0;
   };
   function inside(o, x, y, m = 0) {
     return (
-      x >= o.x - m && x <= o.x + o.w + m && y >= o.y - m && y <= o.y + o.h + m
+      !o.hidden &&
+      !o.locked &&
+      x >= o.x - m &&
+      x <= o.x + o.w + m &&
+      y >= o.y - m &&
+      y <= o.y + o.h + m
     );
   }
   function snap(o) {
@@ -1226,10 +1705,15 @@ function mount(snapshot) {
       let dim = axis === "x" ? "w" : "h",
         p = o[axis],
         max = axis === "x" ? 360 : 600;
+      const unit = typeof screenNow === "function" && screenNow().grid;
+      if (unit) {
+        o[axis] = Math.round(p / unit) * unit;
+        continue;
+      }
       let targets = [
         (max - o[dim]) / 2,
         ...a
-          .filter((b) => b !== o)
+          .filter((b) => b !== o && !b.hidden)
           .flatMap((b) => [b[axis], b[axis] + b[dim] - o[dim]]),
       ];
       o[axis] = targets.find((t) => Math.abs(t - p) < 5) ?? p;
@@ -1353,8 +1837,9 @@ function mount(snapshot) {
       w ? Math.round(((u - x) / w) * 1000) / 1000 : 0.5,
       h ? Math.round(((v - y) / h) * 1000) / 1000 : 0.5,
     ]);
-    if (t === 13) {
-      o.w = o.h = (o.w + o.h) / 2;
+    if (t === 13 || info.square) {
+      if (info.square) o.corner = 0;
+      o.w = o.h = Math.min(360, (o.w + o.h) / 2);
       o.x = X - o.w / 2;
       o.y = Y - o.h / 2;
     }
@@ -1374,7 +1859,11 @@ function mount(snapshot) {
     if (card) {
       let kids = a.filter(
           (b) =>
-            b !== card && inside(card, b.x + b.w / 2, b.y + b.h / 2) && b.time,
+            !b.locked &&
+            !b.hidden &&
+            b !== card &&
+            inside(card, b.x + b.w / 2, b.y + b.h / 2) &&
+            b.time,
         ),
         lines = kids.filter((b) => b.t === 4),
         face = kids.find((b) => b.t === 1);
@@ -1396,6 +1885,8 @@ function mount(snapshot) {
       [13, 4].includes(t) &&
       group.every(
         (b) =>
+          !b.locked &&
+          !b.hidden &&
           b.t === t &&
           now - b.time < 6000 &&
           (t === 4
@@ -1459,7 +1950,7 @@ function mount(snapshot) {
     slash = null;
     transform(true);
     if (view) {
-      const next = a.find((v) => v.target && v.when === 4);
+      const next = a.find((v) => !v.hidden && v.target && v.when === 4);
       if (next && route.length < 30)
         autoTimer = setTimeout(() => {
           if (view) activate(next, 4);
@@ -1499,6 +1990,121 @@ function mount(snapshot) {
     d.innerHTML = ui(
       "<section><h3>Ekranlar</h3><div class=sp></div><button id=done>Kapat</button></section><article id=pages></article><p>Seçili ekranın adı</p><input id=titleText maxlength=32><section><button id=rename>Adı kaydet</button><button id=duplicate>Kopyala</button><button id=del>Sil</button></section><p>Yeni bileşenlerin stili</p><select id=theme><option>Özel</option><option>iOS stili</option><option>Material stili</option></select><button id=create class=on>+ Boş ekran</button><article id=saved></article>",
     );
+    const L = (tr, en) => (english ? en : tr);
+    const settings = document.createElement("section");
+    settings.className = "canvasControls";
+    const bg = document.createElement("input");
+    bg.type = "color";
+    bg.value = screenNow().background || "#ffffff";
+    const bgLabel = document.createElement("label");
+    bgLabel.textContent = L("Arka plan", "Background");
+    bgLabel.append(bg);
+    settings.append(bgLabel);
+    bg.onchange = () => {
+      const old = copy();
+      screenNow().background = bg.value;
+      commit(old);
+    };
+    const grid = document.createElement("select");
+    for (const n of [0, 4, 8, 16, 24])
+      grid.add(new Option(n ? n + " px" : L("Kapalı", "Off"), n));
+    grid.value = screenNow().grid || 0;
+    const gl = document.createElement("label");
+    gl.textContent = L("Izgaraya tuttur", "Snap to grid");
+    gl.append(grid);
+    settings.append(gl);
+    grid.onchange = () => {
+      const old = copy();
+      screenNow().grid = +grid.value;
+      commit(old);
+    };
+    $("theme").after(settings);
+    const shelf = $("saved");
+    function revisions() {
+      shelf.replaceChildren();
+      const h = document.createElement("h3");
+      h.textContent = L("Kayıt noktaları", "Checkpoints");
+      shelf.append(h);
+      const note = document.createElement("p");
+      note.textContent = L(
+        "Tüm ekranları ve bileşenleri bu cihazda saklar. Geri yüklemeyi geri alabilirsin.",
+        "Save all screens and components on this device. Restoring is undoable.",
+      );
+      shelf.append(note);
+      const title = document.createElement("input");
+      title.maxLength = 40;
+      title.placeholder = L("Sürüm adı", "Version name");
+      title.setAttribute("aria-label", title.placeholder);
+      shelf.append(title);
+      let entries = [];
+      try {
+        entries = JSON.parse(localStorage.getItem("yinVersions") || "[]");
+        if (!Array.isArray(entries)) throw Error();
+      } catch {
+        note.textContent = tr("Kaydedilemedi");
+        return;
+      }
+      function persist(next) {
+        try {
+          localStorage.setItem("yinVersions", JSON.stringify(next));
+          revisions();
+        } catch {
+          note.textContent = L(
+            "Depolama alanı dolu. Kayıt oluşturulamadı.",
+            "Storage full. Checkpoint was not saved.",
+          );
+        }
+      }
+      action(
+        shelf,
+        L("Sürümü kaydet", "Save checkpoint"),
+        () => {
+          const name = title.value.trim() || screenNow().title;
+          persist([{ name, time: Date.now(), data: copy() }, ...entries]);
+        },
+        "on",
+      );
+      entries.forEach((v, i) => {
+        const row = document.createElement("section");
+        shelf.append(row);
+        const info = document.createElement("div");
+        info.textContent = v.name;
+        const stamp = document.createElement("small");
+        stamp.textContent = new Date(v.time).toLocaleString(
+          english ? "en-GB" : "tr-TR",
+        );
+        info.append(stamp);
+        row.append(info);
+        action(row, L("Yükle", "Restore"), () => {
+          const old = copy();
+          try {
+            restore(v.data);
+            transform(true);
+            continuation = null;
+            commit(old);
+            d.close();
+            say("✓ " + v.name);
+          } catch {
+            restore(old);
+            refresh();
+            note.textContent = L("Kayıt açılamadı.", "Cannot open checkpoint.");
+          }
+        });
+        const del = action(
+          row,
+          tr("Sil"),
+          () => {
+            if (del.dataset.confirm) persist(entries.filter((_, j) => i !== j));
+            else {
+              del.dataset.confirm = "1";
+              del.textContent = tr("Eminim");
+            }
+          },
+          "danger",
+        );
+      });
+    }
+    revisions();
     $("done").onclick = () => d.close();
     for (let p of screens)
       action(
@@ -1531,6 +2137,8 @@ function mount(snapshot) {
         id = Math.max(...screens.map((p) => p.id)) + 1;
       screens.push({
         id,
+        background: duplicate ? screenNow().background : undefined,
+        grid: screenNow().grid,
         title: duplicate ? screenNow().title + tr(" kopya") : tr("Ekran ") + id,
         items: duplicate ? JSON.parse(JSON.stringify(a)) : [],
       });
@@ -1561,25 +2169,291 @@ function mount(snapshot) {
     d.showModal();
     d.scrollTop = 0;
   }
-  $("stack").onclick = () => {
-    d.innerHTML = ui("<h3>Katmanlar</h3><article id=list></article>");
-    if (!a.length) $("list").textContent = tr("Ekran boş.");
-    a.forEach((o, i) =>
-      $("list").prepend(
-        btn(
+  // Layer actions share one undo snapshot for the entire selection.
+  function arrangeLayers(list, axis, factor) {
+    const size = axis === "x" ? "w" : "h",
+      limit = axis === "x" ? 360 : 600;
+    if (!list.length) return false;
+    const min = Math.min(...list.map((o) => o[axis])),
+      max = Math.max(...list.map((o) => o[axis] + o[size]));
+    if (factor === "gap") {
+      if (list.length < 3) return false;
+      const ordered = [...list].sort((a, b) => a[axis] - b[axis]);
+      const space =
+        (max - min - ordered.reduce((total, o) => total + o[size], 0)) /
+        (list.length - 1);
+      if (space < 0) return false;
+      let pos = min;
+      for (const o of ordered) {
+        o[axis] = pos;
+        pos += o[size] + space;
+      }
+    } else {
+      const start = list.length === 1 ? 0 : min,
+        end = list.length === 1 ? limit : max;
+      for (const o of list) o[axis] = start + (end - start - o[size]) * factor;
+    }
+    return true;
+  }
+  function layerSheet() {
+    const L = (tr, en) => (english ? en : tr);
+    let selected = new Set();
+    d.innerHTML =
+      '<section><h3></h3><div class="sp"></div><button id="closeLayers"></button></section><p id="layerHelp"></p><div id="layerRows"></div><div id="selectionTools"></div>';
+    d.querySelector("h3").textContent = tr("Katmanlar");
+    $("closeLayers").textContent = tr("Kapat");
+    $("closeLayers").onclick = () => d.close();
+    const rows = $("layerRows"),
+      tools = $("selectionTools");
+    function refreshRows() {
+      const pos = rows.scrollTop;
+      rows.replaceChildren();
+      for (const o of [...a].reverse()) {
+        const row = document.createElement("section");
+        row.className = "layerRow";
+        const mark = document.createElement("input");
+        mark.type = "checkbox";
+        mark.setAttribute("aria-label", L("Seç ", "Select ") + layerName(o));
+        mark.disabled = !!(o.locked || o.hidden);
+        mark.checked = selected.has(o);
+        mark.onchange = () => {
+          if (mark.checked) selected.add(o);
+          else selected.delete(o);
+          row.classList.toggle("marked", mark.checked);
+          updateTools();
+        };
+        const name = btn(
           o.t,
           () => {
             d.close();
-            edit(i);
+            edit(a.indexOf(o));
           },
           layerName(o),
-        ),
-      ),
-    );
-    action(d, tr("Kapat"), () => d.close());
+        );
+        name.className = "rowName";
+        const label = document.createElement("span");
+        label.textContent = layerName(o);
+        name.lastChild.replaceWith(label);
+        name.disabled = mark.disabled;
+        row.append(mark, name);
+        for (const [key, title, icon] of [
+          [
+            "hidden",
+            o.hidden ? L("Göster", "Show") : L("Gizle", "Hide"),
+            "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0" +
+              (o.hidden ? "M3 3L21 21" : ""),
+          ],
+          [
+            "locked",
+            o.locked ? L("Kilidi aç", "Unlock") : L("Kilitle", "Lock"),
+            "M5 10H19V21H5ZM8 10V7a4 4 0 0 1 8 0" +
+              (o.locked ? "v3" : "") +
+              "M12 14v3",
+          ],
+        ]) {
+          const toggle = action(
+            row,
+            "",
+            () => {
+              const old = copy();
+              o[key] = !o[key];
+              selected.delete(o);
+              sel = -1;
+              commit(old);
+              refreshRows();
+            },
+            o[key] ? "flag activeFlag" : "flag",
+          );
+          toggle.innerHTML =
+            '<svg viewBox="0 0 24 24"><path d="' + icon + '"/></svg>';
+          toggle.title = title;
+          toggle.setAttribute("aria-label", title + " · " + layerName(o));
+        }
+        row.classList.toggle("marked", mark.checked);
+        rows.append(row);
+      }
+      rows.scrollTop = pos;
+      updateTools();
+    }
+    function updateTools() {
+      const list = a.filter((o) => selected.has(o)),
+        n = list.length;
+      tools.replaceChildren();
+      $("layerHelp").textContent = !a.length
+        ? tr("Ekran boş.")
+        : !n
+          ? L(
+              "Düzenlemek için ada dokun. Hizalamak için katmanları işaretle.",
+              "Tap a name to edit. Check layers to align them.",
+            )
+          : n === 1
+            ? L("Tuvale göre hizala", "Align to canvas")
+            : n +
+              L(" katman · Seçime göre hizala", " layers · Align to selection");
+      if (!n) return;
+      const align = document.createElement("div");
+      align.className = "alignRow";
+      tools.append(align);
+      function apply(fn) {
+        const old = copy();
+        if (fn() === false) {
+          $("layerHelp").textContent = L(
+            "Eşit boşluk için daha fazla alan gerekiyor.",
+            "Leave more room for equal gaps.",
+          );
+          return;
+        }
+        d.close();
+        sel = -1;
+        continuation = null;
+        commit(old);
+      }
+      const labels = english
+        ? [
+            "Left",
+            "Center horizontally",
+            "Right",
+            "Top",
+            "Center vertically",
+            "Bottom",
+          ]
+        : ["Sol", "Yatay ortala", "Sağ", "Üst", "Dikey ortala", "Alt"];
+      labels.forEach((v, j) => {
+        const k = j % 3,
+          b = action(align, "", () =>
+            apply(() => arrangeLayers(list, j < 3 ? "x" : "y", k / 2)),
+          );
+        b.title = v;
+        b.setAttribute("aria-label", v);
+        b.innerHTML =
+          '<svg viewBox="0 0 24 24"><g transform="rotate(' +
+          (j < 3 ? 0 : 90) +
+          ' 12 12)"><path d="M' +
+          [3, 12, 21][k] +
+          ' 2v20"/><rect x="' +
+          [5, 5, 5][k] +
+          '" y="5" width="14" height="5" rx="1" fill="currentColor" stroke="none"/><rect x="' +
+          [5, 8, 11][k] +
+          '" y="14" width="8" height="5" rx="1" fill="currentColor" stroke="none"/></g></svg>';
+      });
+      const more = document.createElement("div");
+      more.className = "layerActions";
+      tools.append(more);
+      if (n > 2)
+        for (const axis of ["x", "y"])
+          action(
+            more,
+            axis === "x"
+              ? L("Yatay dağıt", "Space horizontally")
+              : L("Dikey dağıt", "Space vertically"),
+            () => apply(() => arrangeLayers(list, axis, "gap")),
+          );
+      const rest = a.filter((o) => !selected.has(o));
+      action(more, L("Alta taşı", "Send to back"), () =>
+        apply(() => {
+          a = [...list, ...rest];
+        }),
+      );
+      action(more, L("Üste taşı", "Bring to front"), () =>
+        apply(() => {
+          a = [...rest, ...list];
+        }),
+      );
+      action(more, tr("Kopyala"), () =>
+        apply(() => {
+          const copies = cloneValue(list);
+          for (const key of ["x", "y"]) {
+            const extent = key === "x" ? "w" : "h",
+              max = key === "x" ? 360 : 600;
+            const room = max - Math.max(...list.map((o) => o[key] + o[extent]));
+            const step =
+              room >= 12 ? 12 : -Math.min(12, ...list.map((o) => o[key]));
+            copies.forEach((o) => {
+              o[key] += step;
+              delete o.time;
+            });
+          }
+          a.push(...copies);
+        }),
+      );
+      action(
+        more,
+        tr("Sil"),
+        () =>
+          apply(() => {
+            a = rest;
+          }),
+        "danger",
+      );
+      if (!workshop && n > 1 && list.every((o) => o.t !== 19 && !o.target)) {
+        action(more, L("Grupla", "Group"), () =>
+          apply(() => {
+            const group = makeMaster(list, L("Grup", "Group"));
+            group.x = Math.min(...list.map((o) => o.x));
+            group.y = Math.min(...list.map((o) => o.y));
+            const last = list.at(-1);
+            a = a.flatMap((o) =>
+              o === last ? [group] : selected.has(o) ? [] : [o],
+            );
+          }),
+        );
+      }
+      if (
+        !workshop &&
+        n === 1 &&
+        list[0].t === 19 &&
+        !list[0].target &&
+        !list[0].transparency
+      ) {
+        action(more, L("Grubu çöz", "Ungroup"), () =>
+          apply(() => {
+            const b = list[0],
+              sx = b.w / b.originalW,
+              sy = b.h / b.originalH;
+            a.splice(
+              a.indexOf(b),
+              1,
+              ...cloneValue(b.parts).map((o) => ({
+                ...o,
+                x: b.x + o.x * sx,
+                y: b.y + o.y * sy,
+                w: o.w * sx,
+                h: o.h * sy,
+                f: o.f ? o.f * sy : o.f,
+                t: o.t === 13 && Math.abs(sx - sy) > 0.001 ? 14 : o.t,
+              })),
+            );
+          }),
+        );
+      }
+      if (!workshop && screens.length > 1) {
+        const dest = document.createElement("select"),
+          title = L("Ekrana kopyala…", "Copy to screen…");
+        dest.setAttribute("aria-label", title);
+        dest.add(new Option(title, ""));
+        for (const p of screens)
+          if (p.id !== current) dest.add(new Option(p.title, p.id));
+        dest.onchange = () => {
+          const p = screens.find((t) => t.id === +dest.value);
+          if (!p) return;
+          apply(() => {
+            const copies = cloneValue(list);
+            copies.forEach((o) => {
+              if (o.target === p.id) o.target = 0;
+              delete o.time;
+            });
+            p.items.push(...copies);
+          });
+          say("✓ " + p.title);
+        };
+        tools.append(dest);
+      }
+    }
+    refreshRows();
     d.showModal();
     d.scrollTop = 0;
-  };
+  }
+  $("stack").onclick = layerSheet;
   $("clearAll").onclick = () => {
     if (!view) pageMenu();
     else if (route.length) go(route.pop(), 1);
@@ -1676,10 +2550,18 @@ function mount(snapshot) {
     prev = copy();
     stroke = [p];
     id = e.pointerId;
-    let hit = a.findLastIndex((o) => inside(o, ...p, 3)),
+    let hit = a.findLastIndex((o) =>
+        view
+          ? !o.hidden && inside({ ...o, locked: false }, ...p, 3)
+          : inside(o, ...p, 3),
+      ),
       o = a[sel];
     resizing =
-      drag && o && Math.hypot(o.x + o.w - p[0], o.y + o.h - p[1]) < 17 / zoom;
+      drag &&
+      o &&
+      !o.locked &&
+      !o.hidden &&
+      Math.hypot(o.x + o.w - p[0], o.y + o.h - p[1]) < 17 / zoom;
     if (!resizing) sel = hit;
     if (draft) sel = -1;
     initial = { ...a[sel] };
@@ -1728,6 +2610,11 @@ function mount(snapshot) {
       if (resizing) {
         o.w = clamp(initial.w + dx, 12, 360 - o.x);
         o.h = clamp(initial.h + dy, 8, 600 - o.y);
+        if (screenNow().grid) {
+          const step = screenNow().grid;
+          o.w = clamp(Math.round(o.w / step) * step, 12, 360 - o.x);
+          o.h = clamp(Math.round(o.h / step) * step, 8, 600 - o.y);
+        }
         if (o.t === 13 && Math.abs(o.w - o.h) > 4) o.t = 14;
       } else {
         o.x = initial.x + dx;
@@ -1794,6 +2681,117 @@ function mount(snapshot) {
     cancelStroke();
   };
   // A regular stroke can resume at an endpoint until another action selects a different item.
+  // Keep the source stroke available while the designer compares alternatives.
+  const choices = document.createElement("div");
+  choices.id = "shapeChoices";
+  $("statusbar").prepend(choices);
+  function dismissChoices() {
+    choices.replaceChildren();
+    $("statusbar").classList.remove("choosing");
+  }
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!choices.contains(e.target)) dismissChoices();
+    },
+    { capture: true, signal: events.signal },
+  );
+  function offerShapes(points, lines = [points]) {
+    let currentItem = a[sel];
+    if (
+      freeMode ||
+      !currentItem ||
+      currentItem !== a.at(-1) ||
+      !currentItem.time ||
+      ![0, 2, 13, 14, 16, 17].includes(currentItem.t)
+    )
+      return;
+    const raw = inkItem(lines);
+    if (
+      Math.min(raw.w, raw.h) < 6 ||
+      distance(points[0], points.at(-1)) > 0.35 * Math.min(raw.w, raw.h)
+    )
+      return;
+    const near = Math.min(raw.w, raw.h) / Math.max(raw.w, raw.h) > 0.75;
+    const L = (tr, en) => (english ? en : tr);
+    const types = near
+      ? ["square", 13, 16, 17, 14, 2, 0]
+      : [17, 14, 16, 0, 2, "square"];
+    if (suggestMode) {
+      const shape = basic(points);
+      const recommended = shape.square ? "square" : shape.t;
+      if (types.includes(recommended) && recommended !== 16) {
+        types.splice(types.indexOf(recommended), 1);
+        types.unshift(recommended);
+      }
+    }
+    const labels = {
+      square: L("Kare", "Square"),
+      13: L("Daire", "Circle"),
+      14: L("Oval", "Oval"),
+      17: L("Dikdörtgen", "Rectangle"),
+      16: L("Elle çizim", "Original"),
+      0: tr("Buton"),
+      2: tr("Kart"),
+    };
+    const selected =
+      currentItem.t === 17 && currentItem.w === currentItem.h
+        ? "square"
+        : currentItem.t;
+    dismissChoices();
+    $("statusbar").classList.add("choosing");
+    for (const key of [selected, ...types.filter((t) => t !== selected)]) {
+      const button = action(
+        choices,
+        labels[key],
+        () => {
+          if (a[sel] !== currentItem) {
+            dismissChoices();
+            return;
+          }
+          if (button.classList.contains("on")) {
+            dismissChoices();
+            return;
+          }
+          const before = copy();
+          const next =
+            key === 16
+              ? { ...raw }
+              : item(key === "square" ? 17 : key, raw.x, raw.y, raw.w, raw.h);
+          next.style = theme;
+          if (key === "square" || key === 13) {
+            const side = Math.min(360, Math.round((raw.w + raw.h) / 2));
+            next.x += (raw.w - side) / 2;
+            next.y += (raw.h - side) / 2;
+            next.w = next.h = side;
+            if (key === "square") next.corner = 0;
+          }
+          if (key === 16) bound(next);
+          else snap(next);
+          currentItem = a[sel] = next;
+          continuation = null;
+          commit(before);
+          for (const b of choices.children) {
+            b.classList.toggle("on", b === button);
+            b.setAttribute("aria-pressed", String(b === button));
+          }
+          say(labels[key]);
+        },
+        key === selected ? "on" : "",
+      );
+      button.setAttribute("aria-pressed", String(key === selected));
+    }
+    choices.scrollLeft = 0;
+  }
+  function preserveInk(lines) {
+    const o = inkItem(lines);
+    o.style = theme;
+    o.time = Date.now();
+    bound(o);
+    a.push(o);
+    sel = a.length - 1;
+    slash = null;
+  }
   function drawPart(points) {
     const last = continuation;
     let combined;
@@ -1806,7 +2804,7 @@ function mount(snapshot) {
       combined = stitch(
         last.points,
         points,
-        Math.min(12 / zoom, last.span * 0.32),
+        Math.min(16 / zoom, last.span * 0.4),
       );
     }
     if (combined) {
@@ -1815,7 +2813,9 @@ function mount(snapshot) {
       points = combined;
     }
     continuation = null;
-    recognize(points);
+    if (suggestMode) preserveInk([points]);
+    else recognize(points);
+    offerShapes(points);
     const o = a[sel];
     if (
       o &&
@@ -1879,12 +2879,16 @@ function mount(snapshot) {
       return;
     }
     const merged = freeMode ? lines : combinePaths(lines, 12 / zoom);
-    if (
+    if (suggestMode) {
+      preserveInk(lines);
+      if (merged.length === 1) offerShapes(merged[0], lines);
+    } else if (
       merged.length === 1 &&
       !freeMode &&
       classify(merged[0], library).t !== 16
     ) {
       recognize(merged[0]);
+      offerShapes(merged[0], lines);
     } else {
       const o = inkItem(merged);
       o.style = theme;
@@ -1921,11 +2925,24 @@ function mount(snapshot) {
   window.yinetfaceBack = () => {
     if (d.open) d.close();
     else if (view) $("clearAll").click();
-    else if (document.body.classList.contains("focus")) document.body.classList.remove("focus");
-    else if (draft) { if (!draft.lines.length || window.confirm(english ? "Discard strokes?" : "Çizimler silinsin mi?")) endDraft(false); }
-    else if (zoom !== 1) transform(true);
+    else if (document.body.classList.contains("focus"))
+      document.body.classList.remove("focus");
+    else if (draft) {
+      if (
+        !draft.lines.length ||
+        window.confirm(english ? "Discard strokes?" : "Çizimler silinsin mi?")
+      )
+        endDraft(false);
+    } else if (zoom !== 1) transform(true);
     else if (workshop) {
-      if (window.confirm(english ? "Discard changes to this component?" : "Bileşendeki değişiklikler silinsin mi?")) leaveWorkshop(false);
+      if (
+        window.confirm(
+          english
+            ? "Discard changes to this component?"
+            : "Bileşendeki değişiklikler silinsin mi?",
+        )
+      )
+        leaveWorkshop(false);
     } else return false;
     return true;
   };
@@ -2151,6 +3168,13 @@ function mount(snapshot) {
       '<h3></h3><p>Bu kopyadaki değişiklikler kütüphaneyi etkilemez.</p><button class=on id=insideGroup>Parçaları düzenle</button><p>Boyut · px</p><section><input aria-label="Genişlik" id=gw type=number min=3 max=360><input aria-label="Yükseklik" id=gh type=number min=3 max=600></section><label>Şeffaflık %<input id=gf type=number min=0 max=100></label><label>Dokununca aç<select id=gt><option value=0>Bağlantı yok</option></select></label><section id=groupButtons></section>',
     );
     d.querySelector("h3").textContent = o.s;
+    addLayerName(o, d.querySelector("h3"));
+    $("gw").parentElement.insertAdjacentHTML(
+      "beforebegin",
+      '<section><label>X<input type="number" id="gx"></label><label>Y<input type="number" id="gy"></label></section>',
+    );
+    $("gx").value = o.x;
+    $("gy").value = o.y;
     labelDimensions("gw", "gh");
     $("gw").value = Math.round(o.w);
     $("gh").value = Math.round(o.h);
@@ -2175,6 +3199,9 @@ function mount(snapshot) {
       tr("Uygula"),
       () => {
         let before = copy();
+        o.layerName = $("layerName").value.trim();
+        o.x = +$("gx").value;
+        o.y = +$("gy").value;
         o.w = clamp(+$("gw").value, 3, 360);
         o.h = clamp(+$("gh").value, 3, 600);
         o.transparency = clamp(+$("gf").value, 0, 100);
@@ -2264,7 +3291,7 @@ function mount(snapshot) {
     past = oldPast;
     future = oldFuture;
     freeMode = wasFree;
-    $("draw").lastChild.textContent = freeMode ? tr("Serbest") : tr("Çiz");
+    $("draw").lastChild.textContent = drawLabel();
     document.body.classList.remove("focus", "workshop");
     $("workbar").hidden = true;
     try {
@@ -2447,7 +3474,11 @@ function mount(snapshot) {
   function combineDialog(replace = -1) {
     const original = a[replace];
     const inputs = original ? unpack(original) : a;
-    const ids = inputs.map((o, i) => i).filter((i) => canCombine(inputs[i]));
+    const ids = inputs
+      .map((o, i) => i)
+      .filter(
+        (i) => !inputs[i].hidden && !inputs[i].locked && canCombine(inputs[i]),
+      );
     let selected = ids.slice(-2),
       op = original?.op ?? 0;
     if (original) selected = ids.slice();
@@ -2611,8 +3642,8 @@ function mount(snapshot) {
     clearTimeout(timer);
     mount(state);
   };
+  $("draw").lastChild.textContent = drawLabel();
   if (snapshot) {
-    $("draw").lastChild.textContent = freeMode ? tr("Serbest") : tr("Çiz");
     mode(snapshot.drag);
     zoom = snapshot.zoom;
     tx = snapshot.tx;

@@ -34,5 +34,5 @@ mkdir -p "$(dirname "$key")"
 if [[ ! -f "$key" ]]; then
   (umask 077; keytool -genkeypair -noprompt -keystore "$key" -storetype PKCS12 -alias vekrit -keyalg RSA -keysize 3072 -validity 3650 -storepass android -dname "CN=Yinetface Test")
 fi
-"$BT/apksigner" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false --out build/Yinetface-v4.3.apk "$out/aligned.apk"
-"$BT/apksigner" verify --verbose build/Yinetface-v4.3.apk
+"$BT/apksigner" sign --ks "$key" --ks-pass pass:android --v4-signing-enabled false --out build/Yinetface-v4.6.apk "$out/aligned.apk"
+"$BT/apksigner" verify --verbose build/Yinetface-v4.6.apk

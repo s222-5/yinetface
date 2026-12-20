@@ -219,7 +219,7 @@ body.focus #focusMode {
 dialog #yes {
   margin-left: auto;
 }
-dialog:has(#kind) section:last-child {
+dialog:has(#kind) > section:last-child {
   position: sticky;
   bottom: -18px;
   background: white;
@@ -1245,7 +1245,224 @@ body.focus #multi,
     display: block;
   }
 }
-header .brandSuffix {font-weight:500;letter-spacing:-.9px;color:#526867}
-@media (max-width:860px){header .brandSuffix{display:none}}
-@media (max-width:354px){header button,header #mine,header #eye,header #clearAll,header #language{width:34px}header b{display:block;font-size:15px}}
-body.view header .brandSuffix{display:none}
+header .brandSuffix {
+  font-weight: 500;
+  letter-spacing: -0.9px;
+  color: #526867;
+}
+@media (max-width: 860px) {
+  header .brandSuffix {
+    display: none;
+  }
+}
+@media (max-width: 354px) {
+  header button,
+  header #mine,
+  header #eye,
+  header #clearAll,
+  header #language {
+    width: 34px;
+  }
+  header b {
+    display: block;
+    font-size: 15px;
+  }
+}
+body.view header .brandSuffix {
+  display: none;
+}
+#layerRows {
+  max-height: 38vh;
+  max-height: 38dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#layerRows .layerRow {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 40px 40px;
+  gap: 2px;
+  border-radius: 12px;
+  padding: 2px;
+  margin: 2px 0;
+}
+.layerRow input[type="checkbox"] {
+  width: 21px;
+  height: 21px;
+  accent-color: var(--accent);
+  margin: auto;
+}
+.layerRow button {
+  min-width: 0;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+}
+.layerRow .rowName {
+  justify-content: flex-start;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.layerRow.marked,
+.layerRow button.activeFlag {
+  background: var(--pale);
+  color: var(--accent);
+}
+.layerRow button:disabled {
+  opacity: 0.55;
+}
+.alignRow,
+.layerActions {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 10px;
+}
+.alignRow button,
+.layerActions button {
+  padding: 0 3px;
+  min-width: 0;
+}
+.layerActions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.layerActions select {
+  grid-column: 1/-1;
+}
+#typography {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+}
+#typography select {
+  min-width: 0;
+  padding-inline: 5px;
+}
+#txt {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px;
+  color: var(--ink);
+  font: 16px system-ui;
+  height: 64px;
+  resize: vertical;
+}
+#fitText {
+  width: 100%;
+  margin: 4px 0;
+  background: var(--pale);
+  color: var(--accent);
+}
+.canvasControls label {
+  flex: 1;
+  min-width: 0;
+}
+.canvasControls input,
+.canvasControls select {
+  width: 100%;
+  height: 42px;
+}
+#saved {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+#saved > section {
+  display: flex;
+  flex-wrap: nowrap;
+}
+#saved section div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#saved small {
+  display: block;
+  color: var(--muted);
+}
+#saved section button {
+  width: auto;
+  padding: 0 9px;
+  flex-shrink: 0;
+}
+#saved > button {
+  margin: 8px 0;
+  justify-content: center;
+}
+.rowName span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+dialog button.danger {
+  color: #b31d45;
+}
+.layerActions > button:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+#saved > button.on {
+  font-weight: 650;
+}
+#shapeChoices {
+  display: none;
+}
+#statusbar.choosing > :not(#shapeChoices) {
+  display: none !important;
+}
+#statusbar.choosing #shapeChoices {
+  display: flex;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+#shapeChoices button {
+  flex: none;
+  padding: 0 10px;
+  height: 36px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 12px;
+}
+#shapeChoices button.on {
+  background: var(--accent);
+  color: white;
+}
+#nodes {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  border-radius: 14px;
+  background-color: #f1f8f6;
+  background-image: radial-gradient(#b5d5cd 1px, transparent 1px);
+  background-size: 15px 15px;
+}
+#resetNodes,
+#pickPhoto {
+  color: var(--accent);
+  background: var(--pale);
+  margin: 7px 0;
+}
+#photoTools input[type="range"],
+#shadow {
+  width: 100%;
+  height: 26px;
+  padding: 0;
+}
+#gradientTools {
+  flex-wrap: nowrap;
+}
+#gradientTools input {
+  width: 100%;
+  height: 42px;
+}
+#gradientTools label {
+  min-width: 0;
+}
+#photoNotice {
+  display: block;
+  color: var(--muted);
+}

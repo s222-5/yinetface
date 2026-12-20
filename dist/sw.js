@@ -1,4 +1,4 @@
-const cacheName = "yinetface-4-3";
+const cacheName = "yinetface-4-6";
 const files = [
   "./",
   "./index.html",

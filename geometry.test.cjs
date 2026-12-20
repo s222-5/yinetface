@@ -264,3 +264,66 @@ vm.runInNewContext("english=false", i18n);
 assert.equal(i18n.tr("Gösterge"), "Gösterge");
 assert.equal(i18n.ui("<button>Sil</button>"), "<button>Sil</button>");
 console.log("7 localization checks passed");
+const layout = {};
+vm.runInNewContext(
+  part("function arrangeLayers(", "function layerSheet("),
+  layout,
+);
+const blocks = [
+  { x: 0, y: 0, w: 40, h: 10 },
+  { x: 45, y: 40, w: 20, h: 50 },
+  { x: 120, y: 80, w: 30, h: 20 },
+];
+const align = layout.arrangeLayers;
+assert.equal(align(blocks, "x", "gap"), true);
+assert.equal(blocks[1].x, 70);
+align(blocks, "y", 1);
+assert.deepEqual(
+  blocks.map((o) => o.y),
+  [90, 50, 80],
+);
+align(blocks, "x", 0);
+assert.deepEqual(
+  blocks.map((o) => o.x),
+  [0, 0, 0],
+);
+assert.equal(align(blocks, "x", "gap"), false);
+assert.deepEqual(
+  blocks.map((o) => o.x),
+  [0, 0, 0],
+);
+align([blocks[0]], "x", 0.5);
+assert.equal(blocks[0].x, 160);
+align([blocks[0]], "y", 0.5);
+assert.equal(blocks[0].y, 295);
+console.log("8 layout checks passed");
+// Sweep start angle, aspect ratio, rounded corners and mild hand jitter.
+function loop(power, ratio, phase, tilt) {
+  const bend = (n) => Math.sign(n) * Math.abs(n) ** (2 / power);
+  return Array.from({ length: 97 }, (_, i) => {
+    const t = phase + (i * Math.PI) / 48,
+      x = ratio * bend(Math.cos(t)),
+      y = bend(Math.sin(t));
+    return [
+      150 +
+        60 *
+          (x * Math.cos(tilt) - y * Math.sin(tilt) + 0.018 * Math.cos(7 * t)),
+      210 +
+        60 *
+          (x * Math.sin(tilt) + y * Math.cos(tilt) + 0.019 * Math.sin(9 * t)),
+    ];
+  });
+}
+let misses = [];
+for (const exponent of [2, 3.2, 4, 7])
+  for (const ratio of [1, 0.93, 1.36])
+    for (const phase of [0, 0.38, 1.1])
+      for (const tilt of [-0.08, 0, 0.08]) {
+        const result = engine.basic(loop(exponent, ratio, phase, tilt));
+        const expected =
+          exponent === 2 ? (ratio > 1.2 ? 14 : 13) : ratio > 1.2 ? 2 : 17;
+        if (result.t !== expected)
+          misses.push([exponent, ratio, phase, tilt, result.t]);
+      }
+console.log("108 loop checks, mismatches", misses.length, misses.slice(0, 4));
+assert.equal(misses.length, 0);

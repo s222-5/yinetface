@@ -23,3 +23,27 @@ The 4.3 APK was built with Android Build Tools 35.0.0, Android Platform 35, Open
 SHA-256 of the downloadable APK
 
 `8027aa0a73021d1d7f6b5eebb540a5e336173a6a4412468a10bb6f3d76c051c8`
+
+## Android 4.4 test build
+
+Verified APK signing schemes v2 and v3. The signer matches 4.3.
+
+SHA-256
+
+`95168403a62c139fe7a2e2dc7e7b24271f703062c4be51cebf4d6802f3b0442b`
+
+## Android 4.5 test build
+
+Verified v2 and v3 signatures with the same signer as 4.4.
+
+SHA-256
+
+`8299997855b25d26fbf372ca37154129ac9a8a9f7b2b2d7a02e824d0f9561e97`
+
+## Android 4.6 test build
+
+The APK passed v2 and v3 signature verification. The signer matches 4.3. Verified the bundled editor assets with the two Chromium test scripts after extraction.
+
+SHA-256
+
+`d1c6cc24027a6f1da038fa26dd7899972ececadbe4d88de27a98b69c80df70e3`

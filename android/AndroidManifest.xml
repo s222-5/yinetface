@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.vekrit.studio" android:versionCode="43" android:versionName="4.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.vekrit.studio" android:versionCode="46" android:versionName="4.6">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <application android:label="Yinetface" android:icon="@drawable/launcher"
         android:allowBackup="false" android:usesCleartextTraffic="false"

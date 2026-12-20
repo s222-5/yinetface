@@ -397,7 +397,43 @@ function basic(path) {
       0,
     ) / 64;
   const perimeter = p.slice(1).reduce((s, v, i) => s + distance(v, p[i]), 0);
-  if (closed && error < 0.055 && perimeter > 2.65 && perimeter < 3.85)
+  // Measure straight sides before fitting an ellipse. The fourth harmonic
+  // lets perpendicular edges reinforce each other while curved tangents cancel.
+  const square = Math.abs(w - h) / scale <= 0.16;
+  const box = () =>
+    scale < 43 || square
+      ? { t: 17, square }
+      : { t: w / h > 2.35 && h < 72 ? 0 : 2 };
+  let boxLike = false;
+  if (closed && perimeter > 2.75 && perimeter < 4.65) {
+    let straight = 0,
+      edges = [0, 0, 0, 0];
+    for (let i = 0; i < 63; i++) {
+      const before = p[(i + 60) % 63],
+        after = p[(i + 3) % 63];
+      const angle = Math.atan2(after[1] - before[1], after[0] - before[0]);
+      const score = Math.cos(4 * angle);
+      straight += score;
+      if (score > 0.28) {
+        const [u, v] = p[i];
+        if (Math.abs(Math.cos(angle)) > 0.7) {
+          if (v < 0.13) edges[0]++;
+          if (v > 0.87) edges[2]++;
+        } else {
+          if (u < 0.13) edges[1]++;
+          if (u > 0.87) edges[3]++;
+        }
+      }
+    }
+    if (straight / 63 > 0.22 && edges.every((n) => n >= 4)) boxLike = true;
+  }
+  if (
+    !boxLike &&
+    closed &&
+    error < 0.055 &&
+    perimeter > 2.65 &&
+    perimeter < 3.85
+  )
     return { t: Math.abs(w - h) / scale <= 0.15 ? 13 : 14 };
   // Rotate normalized coordinates into the top half; allow an optional diameter.
   const turns = [
@@ -422,13 +458,13 @@ function basic(path) {
     )
       return { t: 15, side, chord: closed };
   }
+  if (boxLike) return box();
   if (!closed) return { t: 16 };
   const border = p.filter(
     ([u, v]) => Math.min(u, v, 1 - u, 1 - v) < 0.11,
   ).length;
   if (border < 49 || perimeter < 3.18 || perimeter > 4.65) return { t: 16 };
-  if (scale < 43) return { t: 17 };
-  return { t: w / h > 2.35 && h < 72 ? 0 : 2 };
+  return box();
 }
 function classify(path, library = []) {
   const base = basic(path),

@@ -18,7 +18,8 @@ import java.util.Collections;
 /** The editor only loads resources shipped inside this APK. */
 public final class StudioActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net/";
-    private static final int EXPORT = 8;
+    private static final int EXPORT = 8, PICK_PHOTO = 9;
+    private ValueCallback<Uri[]> photoCallback;
     private WebView editor;
     private volatile boolean choosing;
     private File pending;
@@ -52,7 +53,24 @@ public final class StudioActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
-        editor.setWebChromeClient(new WebChromeClient());
+        editor.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                                        FileChooserParams params) {
+                if (photoCallback != null) return false;
+                photoCallback = callback;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES,
+                        new String[]{"image/jpeg", "image/png", "image/webp"});
+                try { startActivityForResult(pick, PICK_PHOTO); }
+                catch (RuntimeException e) {
+                    photoCallback = null;
+                    callback.onReceiveValue(null);
+                }
+                return true;
+            }
+        });
         editor.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest req) {
                 return true;
@@ -120,6 +138,14 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_PHOTO) {
+            ValueCallback<Uri[]> callback = photoCallback;
+            photoCallback = null;
+            Uri photo = data == null ? null : data.getData();
+            boolean valid = result == RESULT_OK && photo != null && "content".equals(photo.getScheme());
+            if (callback != null) callback.onReceiveValue(valid ? new Uri[]{photo} : null);
+            return;
+        }
         if (request != EXPORT) return;
         Uri uri = data == null ? null : data.getData();
         if (result != RESULT_OK || uri == null || !"content".equals(uri.getScheme())) {
@@ -151,6 +177,8 @@ public final class StudioActivity extends Activity {
         });
     }
     @Override protected void onDestroy() {
+        if (photoCallback != null) photoCallback.onReceiveValue(null);
+        photoCallback = null;
         editor.removeJavascriptInterface("YinetfaceAndroid");
         ((FrameLayout)editor.getParent()).removeView(editor);
         editor.destroy();
